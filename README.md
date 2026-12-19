@@ -10,6 +10,7 @@ An asynchronous Telegram bot that creates Mail.tm mailboxes and forwards new-mes
 - Per-Telegram-user address association and encrypted provider password/token storage (Fernet).
 - Independent mailbox handling, free/premium active-account limits, manual premium grants, and admin configuration.
 - Polling-based inbox notifications with message deduplication, conservative OTP extraction, safe HTML-to-text conversion, owner checks, and admin commands.
+- Optional `PRIVATE_TESTER_ONLY=true` mode limits all bot updates to the configured admin/tester Telegram ID.
 - SQLite database and Render Background Worker configuration.
 
 ## Requirements and local setup
@@ -38,6 +39,7 @@ Generate an encryption key using `python -c 'from cryptography.fernet import Fer
 | `FREE_EMAIL_LIMIT` | No | `3` | Free active mailbox cap |
 | `PREMIUM_EMAIL_LIMIT` | No | `10` | Premium active mailbox cap |
 | `RETENTION_DAYS` | No | `7` | Displayed local retention expectation; provider expiration is not guaranteed |
+| `PRIVATE_TESTER_ONLY` | No | `false` | If `true`, restricts bot access to `ADMIN_TELEGRAM_ID` for private testing |
 
 ## Admin commands
 

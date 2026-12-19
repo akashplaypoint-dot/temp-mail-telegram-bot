@@ -1,6 +1,6 @@
-import asyncio, logging, secrets, string, re, html, time
+import asyncio, logging, secrets, string, re, html, time, os
 from datetime import datetime, timedelta, timezone
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher, F, BaseMiddleware
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, ReplyKeyboardMarkup, KeyboardButton, BotCommand
 from aiogram.client.default import DefaultBotProperties
@@ -26,6 +26,16 @@ def random_local(): return "tm"+"".join(secrets.choice(string.ascii_lowercase+st
 async def run():
     cfg=Settings.load(); repo=Repository(cfg.database_path,cfg.fernet_key); await repo.initialize()
     bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(); mail=MailTmClient(cfg.mailtm_base_url); await mail.open()
+    if os.getenv("PRIVATE_TESTER_ONLY","false").lower()=="true":
+        class PrivateTesterGate(BaseMiddleware):
+            async def __call__(self, handler, event, data):
+                user=getattr(event,"from_user",None)
+                if user and user.id!=cfg.admin_id:
+                    if isinstance(event,CallbackQuery): await event.answer("Private test: access is restricted.",show_alert=True)
+                    elif isinstance(event,Message): await event.answer("This bot is in private test mode.")
+                    return None
+                return await handler(event,data)
+        gate=PrivateTesterGate(); dp.message.outer_middleware.register(gate); dp.callback_query.outer_middleware.register(gate)
     await bot.set_my_commands([BotCommand(command="start",description="Open main menu"),BotCommand(command="help",description="How to use Temp Mail")])
     admin_pending={}
     async def owner(uid, aid): return await repo.get_account(uid,aid)
