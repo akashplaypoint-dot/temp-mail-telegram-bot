@@ -1,66 +1,128 @@
-# Temp Mail Telegram Bot
+<div align="center">
 
-An asynchronous Telegram bot that creates Mail.tm mailboxes and forwards new-message alerts. Intended for controlled testing; Mail.tm is a third-party temporary-email service, not unrestricted commercial email infrastructure. Provider availability, mailbox longevity, permitted use, and rate limits are controlled by Mail.tm. Attribution is shown in the bot.
+# Temp Mail & OTP Telegram Bot
 
-## Features
+**A self-hostable Telegram bot for temporary Mail.tm inboxes and one-time-code notifications.**
 
-- Aiogram 3 asynchronous bot with a persistent bottom reply-keyboard menu, icon-labeled actions, and Telegram command-menu shortcuts.
-- Admin button dashboard for statistics/API health, free and premium limit adjustments, maintenance toggle, retention choices, premium grant/removal, and announcements.
-- Mail.tm domain lookup, account creation, token authentication, message polling/detail retrieval, and account deletion using documented endpoints.
-- Per-Telegram-user address association and encrypted provider password/token storage (Fernet).
-- Independent mailbox handling, free/premium active-account limits, manual premium grants, and admin configuration.
-- Polling-based inbox notifications with message deduplication, conservative OTP extraction, safe HTML-to-text conversion, owner checks, and admin commands.
-- Optional `PRIVATE_TESTER_ONLY=true` mode limits all bot updates to the configured admin/tester Telegram ID.
-- SQLite database and Render Background Worker configuration.
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![aiogram 3](https://img.shields.io/badge/aiogram-3-2CA5E0?logo=telegram&logoColor=white)](https://docs.aiogram.dev/)
+[![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)](#testing)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## Requirements and local setup
+</div>
 
-Python 3.11+ is required. Create an isolated virtual environment and install requirements:
+Create and manage temporary email addresses from Telegram, receive new-message alerts, and detect likely OTP / verification codes. The bot is built with asynchronous Python, aiogram 3, Mail.tm, and SQLite. It includes a persistent emoji menu, user mailbox controls, premium limits, and a button-based administrator panel.
+
+> **Important:** This is a community project that uses the third-party Mail.tm service. It is intended for authorized testing and learning—not for sensitive accounts, account recovery, or long-term email. Mail.tm controls availability, retention, rate limits, and acceptable use. Review [Mail.tm's terms and documentation](https://docs.mail.tm/) before use.
+
+## Highlights
+
+- **Telegram-first interface:** persistent bottom keyboard with clear icon labels, mailbox actions, message history, and admin controls.
+- **Temporary inboxes:** discover available Mail.tm domains, create and delete mailboxes, and associate each mailbox with its owner.
+- **OTP notifications:** poll for new messages, avoid duplicate alerts, and conservatively detect common verification-code patterns.
+- **Admin dashboard:** view service statistics and API health; adjust free and premium mailbox limits; set retention; enable maintenance; grant or remove premium access; and broadcast announcements.
+- **Privacy-conscious storage:** encrypt Mail.tm account credentials at rest using Fernet; do not log provider tokens or email bodies.
+- **Private test mode:** optionally restrict bot access to the configured administrator and explicitly allowlisted tester IDs.
+- **Deployment-ready:** includes a Render Background Worker blueprint and Dockerfile. Persistent storage is required for durable SQLite data.
+
+## Requirements
+
+- Python 3.11 or newer
+- A Telegram bot token from [@BotFather](https://t.me/BotFather)
+- A securely stored Fernet encryption key
+- Network access to Telegram and the Mail.tm API
+
+## Quick start
 
 ```bash
+git clone https://github.com/akashplaypoint-dot/temp-mail-telegram-bot.git
+cd temp-mail-telegram-bot
 python -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Generate an encryption key using `python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'`, set `FERNET_KEY` in `.env`, and provide the Telegram bot token as `BOT_TOKEN`. Never commit `.env` or the database. Start with `python -m app.main`.
+Generate a Fernet key and place it, together with your Telegram bot token, in `.env`:
 
-## Environment variables
+```bash
+python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+```
 
-| Variable | Required | Default | Purpose |
-|---|---:|---|---|
-| `BOT_TOKEN` | Yes | — | Telegram bot token; secret |
-| `FERNET_KEY` | Yes | — | Fernet key to encrypt Mail.tm credentials; back up securely |
-| `ADMIN_TELEGRAM_ID` | No | `8404092630` | Sole Telegram admin ID |
-| `DATABASE_PATH` | No | `data/temp_mail.sqlite3` | SQLite path |
-| `MAILTM_BASE_URL` | No | `https://api.mail.tm` | API base URL |
-| `POLL_INTERVAL` | No | `60` | Poll cycle delay in seconds (minimum 30) |
-| `FREE_EMAIL_LIMIT` | No | `3` | Free active mailbox cap |
-| `PREMIUM_EMAIL_LIMIT` | No | `10` | Premium active mailbox cap |
-| `RETENTION_DAYS` | No | `7` | Displayed local retention expectation; provider expiration is not guaranteed |
-| `PRIVATE_TESTER_ONLY` | No | `false` | If `true`, restricts bot access to `ADMIN_TELEGRAM_ID` and IDs in `PRIVATE_TESTER_IDS` for private testing |
+Set `FERNET_KEY` and `BOT_TOKEN` in `.env`, then start the bot:
 
-## Admin commands
+```bash
+python -m app.main
+```
 
-`/admin`, `/stats`, `/users`, `/userinfo TELEGRAM_ID`, `/broadcast MESSAGE`, `/premium TELEGRAM_ID`, `/remove_premium TELEGRAM_ID`, `/maintenance on|off`, `/settings free_limit N`, `/settings premium_limit N`, `/settings retention_days N`. Stored message metadata and detected OTPs older than this setting are removed during monitor cycles. Every command checks the configured numeric admin ID. Premium is manually assigned; payment processing is not included.
+Keep `.env`, the Fernet key, Telegram token, and database out of version control. Back up the encryption key securely: without it, encrypted mailbox credentials cannot be recovered.
 
-## Mail.tm API
+## Configuration
 
-The client uses official documented API operations: `GET /domains`, `POST /accounts`, `POST /token`, authenticated `GET /messages`, `GET /messages/{id}`, `GET /me` (available at client level), and `DELETE /accounts/{id}`. See [Mail.tm documentation](https://docs.mail.tm/). The official docs currently state a rate limit of 8 requests/second and advise delaying after HTTP 429. This bot polls conservatively; users must comply with provider terms. No undocumented endpoint is assumed. Messages are listed per the documented first page (maximum 30 entries); message bodies are fetched only when unseen by this bot.
+| Variable | Required | Default | Description |
+|---|:---:|---|---|
+| `BOT_TOKEN` | Yes | — | Telegram Bot API token. Treat as a secret. |
+| `FERNET_KEY` | Yes | — | Fernet key used to encrypt stored Mail.tm credentials. |
+| `ADMIN_TELEGRAM_ID` | No | `8404092630` | Numeric Telegram ID with administrator permissions. Change this for your deployment. |
+| `DATABASE_PATH` | No | `data/temp_mail.sqlite3` | SQLite database location. |
+| `MAILTM_BASE_URL` | No | `https://api.mail.tm` | Mail.tm API base URL. |
+| `POLL_INTERVAL` | No | `60` | Inbox polling interval in seconds; minimum is 30. |
+| `FREE_EMAIL_LIMIT` | No | `3` | Maximum active mailboxes for a free user. |
+| `PREMIUM_EMAIL_LIMIT` | No | `10` | Maximum active mailboxes for a premium user. |
+| `RETENTION_DAYS` | No | `7` | Local message metadata and OTP retention period. Does not control Mail.tm mailbox lifetime. |
+| `PRIVATE_TESTER_ONLY` | No | `false` | Set to `true` to restrict bot access to the administrator and listed tester IDs. |
+| `PRIVATE_TESTER_IDS` | No | — | Comma-separated Telegram numeric IDs allowed in private test mode. These IDs do **not** receive admin permissions. |
 
-## Render deployment
+The complete example configuration is in [`.env.example`](.env.example).
 
-Create a Render Background Worker from this repository using `render.yaml`; configure `BOT_TOKEN` and `FERNET_KEY` as secrets in the Render dashboard. Configure `ADMIN_TELEGRAM_ID` if needed. The blueprint uses a persistent disk at `/var/data` and points SQLite to `/var/data/temp_mail.sqlite3`. Do not run multiple worker replicas against SQLite. Deploy only after reviewing provider terms and testing with authorized accounts. The worker uses long polling; it does not expose an HTTP health endpoint. Render process health and logs should be monitored in the dashboard.
+## User and administrator controls
 
-## Security and privacy
+Users interact through the bottom menu to create or delete a mailbox, refresh its inbox, and review message history. Admins can open the admin panel or use these commands:
 
-Credentials are encrypted at rest with Fernet; keep the key private and durable. Losing it makes stored provider credentials unrecoverable. Logs intentionally omit tokens and message content. Email bodies are not persisted; metadata and OTP are stored for local deduplication and message history, with retention configuration planned for a future cleanup job. SQLite and backup access remain the operator's responsibility. Use a persistent disk and restrictive access controls. Do not rely on temporary inboxes for sensitive, recovery, or long-term communications.
+| Command | Purpose |
+|---|---|
+| `/admin` | Open administrator controls |
+| `/stats` | View bot statistics and service status |
+| `/users` | List users |
+| `/userinfo TELEGRAM_ID` | Inspect a user |
+| `/broadcast MESSAGE` | Send an announcement |
+| `/premium TELEGRAM_ID` | Grant premium access |
+| `/remove_premium TELEGRAM_ID` | Remove premium access |
+| `/maintenance on\|off` | Toggle maintenance mode |
+| `/settings free_limit N` | Set the free mailbox limit |
+| `/settings premium_limit N` | Set the premium mailbox limit |
+| `/settings retention_days N` | Set local metadata retention |
+
+Every administrative action is restricted to `ADMIN_TELEGRAM_ID`. Premium assignment is manual; payment processing is not included.
 
 ## Testing
 
-Run `pytest -q`. Tests are local unit and mocked-API tests; no Telegram live polling, real Mail.tm mailbox, Render deployment, or live delivery has been claimed or verified.
+Run the automated unit and mocked API tests locally:
+
+```bash
+pytest -q
+```
+
+These tests do not claim live Telegram polling, real Mail.tm delivery, or a completed hosting deployment. Use dedicated test accounts and comply with the provider's terms.
+
+## Deployment notes
+
+The included [`render.yaml`](render.yaml) describes a Render Background Worker. Set `BOT_TOKEN` and `FERNET_KEY` as dashboard secrets and configure the persistent disk path for the SQLite database. Do not run multiple worker replicas against the same SQLite database.
+
+Hosting availability and pricing can change. Verify the provider's current plan limits before deploying: a long-polling bot needs a continuously running worker, and ephemeral local storage can lose data when a service restarts.
+
+## Security and privacy
+
+- The bot stores encrypted provider credentials, user associations, message metadata, and detected OTPs for deduplication/history. Email message bodies are fetched for processing and are not persisted by the application.
+- Local metadata and OTPs are deleted according to `RETENTION_DAYS`; this setting cannot guarantee that the upstream provider deletes its mailbox or messages.
+- Restrict database and backup access. Keep `BOT_TOKEN` and `FERNET_KEY` secret, and rotate credentials if they are exposed.
+- Temporary email should not be used for financial, sensitive, recovery, or otherwise important accounts.
+- You are responsible for lawful, authorized use and for meeting Telegram and Mail.tm policies.
+
+## Technology
+
+Python 3.11+, [aiogram 3](https://docs.aiogram.dev/), asynchronous HTTP, SQLite, [cryptography / Fernet](https://cryptography.io/), [Mail.tm](https://docs.mail.tm/), and pytest.
 
 ## License
 
-MIT; see `LICENSE`. Mail.tm is a separate service and its terms apply independently.
+Released under the MIT License. See [`LICENSE`](LICENSE). Mail.tm is an independent service with its own terms and policies.
