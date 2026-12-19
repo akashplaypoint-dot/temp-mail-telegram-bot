@@ -1,0 +1,21 @@
+services:
+  - type: worker
+    name: temp-mail-telegram-bot
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: FERNET_KEY
+        sync: false
+      - key: ADMIN_TELEGRAM_ID
+        value: "8404092630"
+      - key: DATABASE_PATH
+        value: /var/data/temp_mail.sqlite3
+      - key: POLL_INTERVAL
+        value: "60"
+    disk:
+      name: temp-mail-data
+      mountPath: /var/data
+      sizeGB: 1
