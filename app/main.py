@@ -2,7 +2,7 @@ import asyncio, logging, secrets, string, re, html, time
 from datetime import datetime, timedelta, timezone
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, ReplyKeyboardMarkup, KeyboardButton, BotCommand, BotCommandScopeChat
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from app.config import Settings
@@ -12,7 +12,9 @@ from app.services.otp_detector import extract_otp, plain_text
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log=logging.getLogger("temp-mail")
-MENU=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Generate Email",callback_data="gen"),InlineKeyboardButton(text="My Emails",callback_data="emails")],[InlineKeyboardButton(text="Inbox",callback_data="inbox"),InlineKeyboardButton(text="Refresh Inbox",callback_data="refresh")],[InlineKeyboardButton(text="Help",callback_data="help"),InlineKeyboardButton(text="About",callback_data="about")]])
+MENU=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="➕ Generate Email"),KeyboardButton(text="📧 My Emails")],[KeyboardButton(text="📥 Inbox"),KeyboardButton(text="🔄 Refresh Inbox")],[KeyboardButton(text="❔ Help"),KeyboardButton(text="ℹ️ About")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Choose an action")
+ADMIN_MENU=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="➕ Generate Email"),KeyboardButton(text="📧 My Emails")],[KeyboardButton(text="📥 Inbox"),KeyboardButton(text="🔄 Refresh Inbox")],[KeyboardButton(text="❔ Help"),KeyboardButton(text="ℹ️ About")],[KeyboardButton(text="⚙️ Admin Panel")]],resize_keyboard=True,is_persistent=True,input_field_placeholder="Choose an action")
+ADMIN_PANEL=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📊 Statistics",callback_data="adm:stats"),InlineKeyboardButton(text="🩺 API Health",callback_data="adm:health")],[InlineKeyboardButton(text="🆓 Free Limit −",callback_data="adm:limit:free_limit:-"),InlineKeyboardButton(text="Free Limit +",callback_data="adm:limit:free_limit:+")],[InlineKeyboardButton(text="⭐ Premium Limit −",callback_data="adm:limit:premium_limit:-"),InlineKeyboardButton(text="Premium Limit +",callback_data="adm:limit:premium_limit:+")],[InlineKeyboardButton(text="🗃 Retention",callback_data="adm:retention"),InlineKeyboardButton(text="🛠 Maintenance",callback_data="adm:maintenance")],[InlineKeyboardButton(text="👑 Grant Premium",callback_data="adm:grant"),InlineKeyboardButton(text="➖ Remove Premium",callback_data="adm:remove")],[InlineKeyboardButton(text="📣 Broadcast",callback_data="adm:broadcast")]])
 def account_kb(accounts):
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=a["address"],callback_data=f"select:{a['id']}")] for a in accounts])
 def detail_kb(aid):
@@ -24,6 +26,9 @@ def random_local(): return "tm"+"".join(secrets.choice(string.ascii_lowercase+st
 async def run():
     cfg=Settings.load(); repo=Repository(cfg.database_path,cfg.fernet_key); await repo.initialize()
     bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(); mail=MailTmClient(cfg.mailtm_base_url); await mail.open()
+    await bot.set_my_commands([BotCommand(command="start",description="Open main menu"),BotCommand(command="help",description="How to use Temp Mail")])
+    await bot.set_my_commands([BotCommand(command="start",description="Open main menu"),BotCommand(command="admin",description="Open admin panel"),BotCommand(command="stats",description="View bot statistics")],scope=BotCommandScopeChat(chat_id=cfg.admin_id))
+    admin_pending={}
     async def owner(uid, aid): return await repo.get_account(uid,aid)
     async def inbox_for(uid, aid, chat_id, notify=False):
         a=await owner(uid,aid)
@@ -61,7 +66,48 @@ async def run():
         if not notify and not sent: await bot.send_message(chat_id,"No new messages.",reply_markup=detail_kb(aid))
     @dp.message(CommandStart())
     async def start(m:Message):
-        await repo.register(m.from_user.id,m.from_user.username); await m.answer("<b>Welcome to Temp Mail!</b>\n\nGenerate temporary email addresses and receive incoming messages directly inside Telegram.\n\nProvider: Mail.tm",reply_markup=MENU)
+        await repo.register(m.from_user.id,m.from_user.username); await m.answer("<b>Welcome to Temp Mail!</b>\n\nGenerate temporary email addresses and receive incoming messages directly inside Telegram.\n\nPowered by Mail.tm",reply_markup=ADMIN_MENU if admin(m.from_user.id) else MENU)
+    @dp.message(F.text=="⚙️ Admin Panel")
+    async def admin_panel_from_menu(m:Message):
+        if not admin(m.from_user.id): return await m.answer("Not authorized.",reply_markup=MENU)
+        s=await repo.stats(); await m.answer(f"<b>⚙️ Admin Dashboard</b>\nUsers: {s['users']} | Active: {s['active_users']}\nMailboxes: {s['active_accounts']} active\nPremium: {s['premium']}",reply_markup=ADMIN_PANEL)
+    @dp.message(F.text=="➕ Generate Email")
+    async def generate_from_menu(m:Message):
+        uid=m.from_user.id; await repo.register(uid,m.from_user.username)
+        if await repo.get_setting("maintenance","off")=="on": return await m.answer("The bot is under maintenance. Please try again later.",reply_markup=MENU)
+        accounts=await repo.get_accounts(uid); premium=await repo.is_premium(uid)
+        configured=await repo.get_setting("premium_limit" if premium else "free_limit",cfg.premium_limit if premium else cfg.free_limit)
+        if len(accounts)>=int(configured): return await m.answer(f"Active limit reached ({configured}).",reply_markup=MENU)
+        password=secure_password()
+        try:
+            domains=await mail.domains()
+            if not domains: raise RuntimeError("No active public domain currently available")
+            address=f"{random_local()}@{secrets.choice(domains)}"; result=await mail.create_account(address,password)
+            provider_id=result["id"]; _,token=await mail.token(address,password)
+            retention=int(await repo.get_setting("retention_days",cfg.retention_days)); created=result.get("createdAt"); expiry=None
+            if created:
+                try: expiry=(datetime.fromisoformat(created.replace("Z","+00:00"))+timedelta(days=retention)).isoformat()
+                except ValueError: pass
+            aid=await repo.add_account(uid,provider_id,address,password,token,expiry)
+            await m.answer(f"<b>Email created</b>\n\n📧 <code>{html.escape(address)}</code>\nStatus: Active\nCreated: {html.escape(created or 'now')}\nLocal data retention: {retention} days. Provider expiry is not guaranteed.\n\nPowered by Mail.tm",reply_markup=detail_kb(aid))
+        except Exception as e:
+            log.warning("Email creation failed (%s)",type(e).__name__); await m.answer("Could not create an email right now. Please try again later.",reply_markup=MENU)
+    @dp.message(F.text=="📧 My Emails")
+    async def emails_from_menu(m:Message):
+        arr=await repo.get_accounts(m.from_user.id)
+        await m.answer("Your active emails:" if arr else "You have no active emails. Choose Generate Email to create one.",reply_markup=account_kb(arr) if arr else MENU)
+    @dp.message(F.text=="📥 Inbox")
+    async def inbox_from_menu(m:Message):
+        arr=await repo.get_accounts(m.from_user.id)
+        await m.answer("Choose an email to open its inbox:",reply_markup=account_kb(arr) if arr else MENU)
+    @dp.message(F.text=="🔄 Refresh Inbox")
+    async def refresh_from_menu(m:Message):
+        arr=await repo.get_accounts(m.from_user.id)
+        await m.answer("Choose an email to refresh:",reply_markup=account_kb(arr) if arr else MENU)
+    @dp.message(F.text=="❔ Help")
+    async def help_from_menu(m:Message): await m.answer("Tap Generate Email, copy the address, then use Refresh Inbox to check for messages. Avoid using temporary email for sensitive or recovery messages.",reply_markup=MENU)
+    @dp.message(F.text=="ℹ️ About")
+    async def about_from_menu(m:Message): await m.answer("Temp Mail is a Telegram interface to Mail.tm. Provider availability and mailbox retention are controlled by Mail.tm; no unrestricted or guaranteed service is implied.",reply_markup=MENU)
     @dp.callback_query(F.data=="gen")
     async def generate(c:CallbackQuery):
         uid=c.from_user.id; await repo.register(uid,c.from_user.username)
@@ -146,7 +192,36 @@ async def run():
     @dp.message(Command("admin"))
     async def admin_cmd(m:Message):
         if not admin(m.from_user.id): return await m.answer("Not authorized.")
-        s=await repo.stats(); await m.answer(f"<b>Admin</b>\nUsers: {s['users']} (active 7d: {s['active_users']})\nEmail accounts: {s['accounts']} (active: {s['active_accounts']})\nPremium users: {s['premium']}\nAPI health: checked on next request\nCommands: /stats /premium ID /remove_premium ID /maintenance on|off /settings free_limit N /settings premium_limit N /settings retention_days N /users /userinfo ID /broadcast TEXT")
+        s=await repo.stats(); await m.answer(f"<b>⚙️ Admin Dashboard</b>\n\n👥 Users: {s['users']} (active 7d: {s['active_users']})\n📧 Mailboxes: {s['active_accounts']} active / {s['accounts']} total\n⭐ Premium users: {s['premium']}\nUse the controls below to manage limits, retention, maintenance, premium access and announcements.",reply_markup=ADMIN_PANEL)
+    @dp.callback_query(F.data.startswith("adm:"))
+    async def admin_panel_action(c:CallbackQuery):
+        if not admin(c.from_user.id): return await c.answer("Not authorized.",show_alert=True)
+        parts=c.data.split(":"); action=parts[1]
+        if action=="stats":
+            s=await repo.stats(); await c.answer(); return await c.message.answer(f"📊 <b>Statistics</b>\nUsers: {s['users']}\nActive users (7d): {s['active_users']}\nActive mailboxes: {s['active_accounts']}\nTotal mailboxes: {s['accounts']}\nPremium users: {s['premium']}",reply_markup=ADMIN_PANEL)
+        if action=="health":
+            try: domains=await mail.domains(); status=f"✅ Mail.tm API reachable; {len(domains)} available public domains."
+            except Exception: status="⚠️ Mail.tm API is currently unavailable."
+            await c.answer(); return await c.message.answer(status,reply_markup=ADMIN_PANEL)
+        if action=="limit":
+            key=parts[2]; step=1 if parts[3]=="+" else -1; default=cfg.free_limit if key=="free_limit" else cfg.premium_limit
+            value=max(0,min(100,int(await repo.get_setting(key,default))+step)); await repo.set_setting(key,value)
+            await c.answer(f"{key.replace('_',' ').title()}: {value}")
+            return await c.message.answer(f"Updated <b>{key.replace('_',' ').title()}</b> to {value}.",reply_markup=ADMIN_PANEL)
+        if action=="maintenance":
+            value="off" if await repo.get_setting("maintenance","off")=="on" else "on"; await repo.set_setting("maintenance",value); await c.answer(f"Maintenance {value}")
+            return await c.message.answer(f"Maintenance mode: <b>{value.upper()}</b>",reply_markup=ADMIN_PANEL)
+        if action=="retention":
+            kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"{d} days",callback_data=f"adm:retention_set:{d}") for d in (1,3,7,14,30)],[InlineKeyboardButton(text="Back to Admin",callback_data="adm:stats")]])
+            await c.answer(); return await c.message.answer("Choose message metadata retention:",reply_markup=kb)
+        if action=="retention_set":
+            days=max(1,min(90,int(parts[2]))); await repo.set_setting("retention_days",days); await c.answer(f"Retention: {days} days")
+            return await c.message.answer(f"Message metadata retention set to {days} days.",reply_markup=ADMIN_PANEL)
+        if action in ("grant","remove","broadcast"):
+            admin_pending[c.from_user.id]=action; await c.answer()
+            prompt={"grant":"Send the Telegram user ID to grant premium access:","remove":"Send the Telegram user ID to remove premium access:","broadcast":"Send the announcement text to broadcast:"}[action]
+            return await c.message.answer(prompt)
+        await c.answer("Unknown action.",show_alert=True)
     @dp.message(Command("stats"))
     async def stats(m:Message):
         if not admin(m.from_user.id): return await m.answer("Not authorized.")
@@ -201,6 +276,30 @@ async def run():
             except Exception: pass
             await asyncio.sleep(.15)
         await m.answer(f"Broadcast delivered to {sent}/{len(rows)} users.")
+    @dp.message(F.text)
+    async def admin_panel_input(m:Message):
+        action=admin_pending.pop(m.from_user.id,None)
+        if not action: return
+        if not admin(m.from_user.id): return await m.answer("Not authorized.")
+        value=(m.text or "").strip()
+        if action in ("grant","remove"):
+            if not value.isdigit():
+                admin_pending[m.from_user.id]=action
+                return await m.answer("Please send a numeric Telegram user ID.")
+            uid=int(value); await repo.register(uid)
+            async with repo.connect() as db:
+                if action=="grant": await db.execute("INSERT OR REPLACE INTO premium_users(telegram_id) VALUES(?)",(uid,))
+                else: await db.execute("DELETE FROM premium_users WHERE telegram_id=?",(uid,))
+                await db.commit()
+            return await m.answer("Premium granted." if action=="grant" else "Premium removed.",reply_markup=ADMIN_PANEL)
+        if action=="broadcast":
+            async with repo.connect() as db: rows=await (await db.execute("SELECT telegram_id FROM users")).fetchall()
+            sent=0
+            for row in rows:
+                try: await bot.send_message(row[0],html.escape(value)); sent+=1
+                except Exception: pass
+                await asyncio.sleep(.15)
+            return await m.answer(f"Broadcast delivered to {sent}/{len(rows)} users.",reply_markup=ADMIN_PANEL)
     async def monitor():
         while True:
             try:

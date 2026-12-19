@@ -4,7 +4,8 @@ An asynchronous Telegram bot that creates Mail.tm mailboxes and forwards new-mes
 
 ## Features
 
-- Aiogram 3 asynchronous bot with inline navigation.
+- Aiogram 3 asynchronous bot with a persistent bottom reply-keyboard menu, icon-labeled actions, and Telegram command-menu shortcuts.
+- Admin button dashboard for statistics/API health, free and premium limit adjustments, maintenance toggle, retention choices, premium grant/removal, and announcements.
 - Mail.tm domain lookup, account creation, token authentication, message polling/detail retrieval, and account deletion using documented endpoints.
 - Per-Telegram-user address association and encrypted provider password/token storage (Fernet).
 - Independent mailbox handling, free/premium active-account limits, manual premium grants, and admin configuration.
