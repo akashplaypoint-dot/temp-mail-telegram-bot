@@ -2,7 +2,7 @@ import asyncio, logging, secrets, string, re, html, time
 from datetime import datetime, timedelta, timezone
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, ReplyKeyboardMarkup, KeyboardButton, BotCommand, BotCommandScopeChat
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, ReplyKeyboardMarkup, KeyboardButton, BotCommand
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from app.config import Settings
@@ -27,7 +27,6 @@ async def run():
     cfg=Settings.load(); repo=Repository(cfg.database_path,cfg.fernet_key); await repo.initialize()
     bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(); mail=MailTmClient(cfg.mailtm_base_url); await mail.open()
     await bot.set_my_commands([BotCommand(command="start",description="Open main menu"),BotCommand(command="help",description="How to use Temp Mail")])
-    await bot.set_my_commands([BotCommand(command="start",description="Open main menu"),BotCommand(command="admin",description="Open admin panel"),BotCommand(command="stats",description="View bot statistics")],scope=BotCommandScopeChat(chat_id=cfg.admin_id))
     admin_pending={}
     async def owner(uid, aid): return await repo.get_account(uid,aid)
     async def inbox_for(uid, aid, chat_id, notify=False):
