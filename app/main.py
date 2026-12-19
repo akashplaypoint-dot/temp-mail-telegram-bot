@@ -27,12 +27,14 @@ async def run():
     cfg=Settings.load(); repo=Repository(cfg.database_path,cfg.fernet_key); await repo.initialize()
     bot=Bot(cfg.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML)); dp=Dispatcher(); mail=MailTmClient(cfg.mailtm_base_url); await mail.open()
     if os.getenv("PRIVATE_TESTER_ONLY","false").lower()=="true":
+        tester_ids={cfg.admin_id}
+        tester_ids.update(int(value) for value in os.getenv("PRIVATE_TESTER_IDS","").split(",") if value.strip().isdigit())
         class PrivateTesterGate(BaseMiddleware):
             async def __call__(self, handler, event, data):
                 user=getattr(event,"from_user",None)
-                if user and user.id!=cfg.admin_id:
-                    if isinstance(event,CallbackQuery): await event.answer("Private test: access is restricted.",show_alert=True)
-                    elif isinstance(event,Message): await event.answer("This bot is in private test mode.")
+                if user and user.id not in tester_ids:
+                    if isinstance(event,CallbackQuery): await event.answer(f"Private test only. Your Telegram ID: {user.id}",show_alert=True)
+                    elif isinstance(event,Message): await event.answer(f"This bot is in private test mode. Your Telegram ID is <code>{user.id}</code>.")
                     return None
                 return await handler(event,data)
         gate=PrivateTesterGate(); dp.message.outer_middleware.register(gate); dp.callback_query.outer_middleware.register(gate)

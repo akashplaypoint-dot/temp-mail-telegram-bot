@@ -39,7 +39,7 @@ Generate an encryption key using `python -c 'from cryptography.fernet import Fer
 | `FREE_EMAIL_LIMIT` | No | `3` | Free active mailbox cap |
 | `PREMIUM_EMAIL_LIMIT` | No | `10` | Premium active mailbox cap |
 | `RETENTION_DAYS` | No | `7` | Displayed local retention expectation; provider expiration is not guaranteed |
-| `PRIVATE_TESTER_ONLY` | No | `false` | If `true`, restricts bot access to `ADMIN_TELEGRAM_ID` for private testing |
+| `PRIVATE_TESTER_ONLY` | No | `false` | If `true`, restricts bot access to `ADMIN_TELEGRAM_ID` and IDs in `PRIVATE_TESTER_IDS` for private testing |
 
 ## Admin commands
 
